@@ -1,0 +1,123 @@
+"""Run DUSt3R global alignment on pairwise predictions from any model.
+
+Takes a saved pairwise-prediction file (the raw per-pair output, e.g. produced by
+DUSt3R inference or another foundation model), runs global alignment, and writes
+the reconstructed scene plus the aligned geometry to an output folder.
+
+Outputs (into --output_dir):
+  scene.glb    - pointcloud + camera frustums for viewing
+  scene.ply    - pointcloud only
+  results.pth  - dict with 'focals', 'poses', 'pts3d', 'confidence_masks'
+                 (load later with torch.load(path, weights_only=False))
+
+Example:
+
+  python run_global_alignment.py \
+      --pairwise_path results/a01_ipad_lts_s06/pairwise_output_vggt_1b.pth \
+      --output_dir temp
+"""
+from dust3r.cloud_opt import global_aligner, GlobalAlignerMode
+from dust3r.demo import get_3D_model_from_scene
+from dust3r.utils.device import to_cpu
+
+import os
+import argparse
+import numpy as np
+import torch
+import trimesh
+
+
+def get_args_parser():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--pairwise_path', type=str, required=True,
+                        help='path to the saved pairwise-prediction .pth file')
+    parser.add_argument('--output_dir', type=str, required=True,
+                        help='where to write scene.glb, scene.ply and results.pth')
+    parser.add_argument('--niter', type=int, default=300, help='global alignment iterations')
+    return parser
+
+
+def load_output(save_path, device='cpu'):
+    """Load a pairwise-prediction dict and move its tensors to `device`."""
+    output = torch.load(save_path, map_location=device, weights_only=False)
+    return output
+
+
+def glb_to_ply(glb_path, ply_path=None):
+    """Convert a .glb file to a .ply pointcloud using trimesh.
+
+    The .glb produced by get_3D_model_from_scene contains the pointcloud plus
+    camera-frustum geometry; we keep only the PointCloud(s) for the .ply.
+    """
+    if ply_path is None:
+        ply_path = os.path.splitext(glb_path)[0] + '.ply'
+    loaded = trimesh.load(glb_path)
+    if isinstance(loaded, trimesh.Scene):
+        clouds = [g for g in loaded.geometry.values() if isinstance(g, trimesh.PointCloud)]
+        if clouds:
+            geom = clouds[0] if len(clouds) == 1 else trimesh.PointCloud(
+                np.concatenate([c.vertices for c in clouds]),
+                colors=np.concatenate([c.colors for c in clouds]))
+        else:
+            # no pointcloud (e.g. as_pointcloud=False) -> concatenate meshes
+            geom = trimesh.util.concatenate(tuple(loaded.geometry.values()))
+    else:
+        geom = loaded
+    geom.export(ply_path)
+    return ply_path
+
+
+if __name__ == '__main__':
+    args = get_args_parser().parse_args()
+    os.makedirs(args.output_dir, exist_ok=True)
+    print(f'>> reading pairwise predictions from {args.pairwise_path}')
+    print(f'>> writing outputs to {args.output_dir}')
+
+    device = 'cuda'
+    schedule = 'cosine'
+    lr = 0.01
+    niter = args.niter
+
+    output = load_output(args.pairwise_path)
+
+    scene = global_aligner(output, device=device, mode=GlobalAlignerMode.PointCloudOptimizer)
+    loss = scene.compute_global_alignment(init="mst", niter=niter, schedule=schedule, lr=lr)
+
+    # retrieve useful values from scene:
+    imgs = scene.imgs
+    focals = scene.get_focals()
+    poses = scene.get_im_poses()
+    pts3d = scene.get_pts3d()
+    confidence_masks = scene.get_masks()
+
+    # pts3d and confidence_masks are per-view lists because DUSt3R allows each
+    # view its own (H, W). Here we require a uniform resolution so we can stack
+    # them into single dense tensors: (N, H, W, 3) and (N, H, W).
+    assert all(p.shape == pts3d[0].shape for p in pts3d), \
+        f'pts3d have mismatched shapes: {[tuple(p.shape) for p in pts3d]}'
+    assert all(m.shape == confidence_masks[0].shape for m in confidence_masks), \
+        f'confidence_masks have mismatched shapes: {[tuple(m.shape) for m in confidence_masks]}'
+    pts3d = torch.stack(pts3d)
+    confidence_masks = torch.stack(confidence_masks)
+
+    # persist the aligned geometry so downstream code can reuse it without
+    # re-running global alignment. move to CPU so the file is device-portable.
+    results = {
+        'focals': focals,
+        'poses': poses,
+        'pts3d': pts3d,
+        'confidence_masks': confidence_masks,
+    }
+    results_path = os.path.join(args.output_dir, 'results.pth')
+    torch.save(to_cpu(results), results_path)
+    print(f'>> saved aligned geometry to {results_path}')
+
+    # export the reconstructed scene as a .glb file (writes scene.glb into outdir)
+    glb_file = get_3D_model_from_scene(outdir=args.output_dir, silent=False, scene=scene,
+                                       as_pointcloud=True, clean_depth=True)
+    print(f'exported scene to {glb_file}')
+
+    # also export a .ply pointcloud (converted from the .glb)
+    ply_file = glb_to_ply(glb_file)
+    print(f'exported scene to {ply_file}')
