@@ -8,7 +8,15 @@ Outputs (into --output_dir):
   scene.glb    - pointcloud + camera frustums for viewing
   scene.ply    - pointcloud only
   results.pth  - dict with 'focals', 'poses', 'pts3d', 'confidence_masks'
-                 (load later with torch.load(path, weights_only=False))
+                 (load later with torch.load(path, weights_only=False)).
+                 Each field is itself a dict keyed by image filename (taken
+                 from view['filename'] in the pairwise file, see
+                 OUTPUT_FORMAT.md), so downstream code makes no ordering
+                 assumptions:
+                   pts3d[name]            - (H, W, 3) pointmap
+                   poses[name]            - (4, 4) cam-to-world pose
+                   focals[name]           - focal length
+                   confidence_masks[name] - (H, W) boolean mask
 
 Example:
 
@@ -42,6 +50,26 @@ def load_output(save_path, device='cpu'):
     """Load a pairwise-prediction dict and move its tensors to `device`."""
     output = torch.load(save_path, map_location=device, weights_only=False)
     return output
+
+
+def get_image_names(output):
+    """Recover the idx -> filename mapping from the pairwise-prediction dict.
+
+    Returns a list of N filenames such that names[i] is the filename of image i,
+    the same indexing the global aligner uses for its per-image outputs.
+    """
+    names = {}
+    for view in (output['view1'], output['view2']):
+        if 'filename' not in view:
+            raise KeyError("pairwise file has no view['filename'] field; it predates "
+                           "the named-output format (see OUTPUT_FORMAT.md)")
+        for idx, name in zip(view['idx'], view['filename']):
+            prev = names.setdefault(int(idx), name)
+            assert prev == name, \
+                f'image {idx} has inconsistent filenames: {prev!r} vs {name!r}'
+    assert sorted(names) == list(range(len(names))), \
+        f'view idx values are not a contiguous range: {sorted(names)}'
+    return [names[i] for i in range(len(names))]
 
 
 def glb_to_ply(glb_path, ply_path=None):
@@ -91,23 +119,18 @@ if __name__ == '__main__':
     pts3d = scene.get_pts3d()
     confidence_masks = scene.get_masks()
 
-    # pts3d and confidence_masks are per-view lists because DUSt3R allows each
-    # view its own (H, W). Here we require a uniform resolution so we can stack
-    # them into single dense tensors: (N, H, W, 3) and (N, H, W).
-    assert all(p.shape == pts3d[0].shape for p in pts3d), \
-        f'pts3d have mismatched shapes: {[tuple(p.shape) for p in pts3d]}'
-    assert all(m.shape == confidence_masks[0].shape for m in confidence_masks), \
-        f'confidence_masks have mismatched shapes: {[tuple(m.shape) for m in confidence_masks]}'
-    pts3d = torch.stack(pts3d)
-    confidence_masks = torch.stack(confidence_masks)
-
     # persist the aligned geometry so downstream code can reuse it without
-    # re-running global alignment. move to CPU so the file is device-portable.
+    # re-running global alignment. every field is keyed by image filename
+    # (no ordering assumptions downstream). move to CPU so the file is
+    # device-portable.
+    names = get_image_names(output)
+    assert len(names) == len(pts3d), \
+        f'{len(names)} image names but {len(pts3d)} aligned views'
     results = {
-        'focals': focals,
-        'poses': poses,
-        'pts3d': pts3d,
-        'confidence_masks': confidence_masks,
+        'focals': {name: focals[i] for i, name in enumerate(names)},
+        'poses': {name: poses[i] for i, name in enumerate(names)},
+        'pts3d': {name: pts3d[i] for i, name in enumerate(names)},
+        'confidence_masks': {name: confidence_masks[i] for i, name in enumerate(names)},
     }
     results_path = os.path.join(args.output_dir, 'results.pth')
     torch.save(to_cpu(results), results_path)

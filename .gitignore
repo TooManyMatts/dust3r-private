@@ -130,3 +130,12 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Local run artifacts / outputs (not for the fork)
+output/
+results/
+temp/
+assets_mm/
+mm_info.txt
+scene.glb
+scene.ply
