@@ -7,7 +7,7 @@ tqdm
 opencv-python
 scipy
 einops
-trimesh
+trimesh==4.12.2
 tensorboard
 pyglet<2
 huggingface-hub[torch]>=0.22

@@ -16,6 +16,8 @@ conda create -n dust3r python=3.11 cmake=3.14.0
 conda activate dust3r
 conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia  # match your CUDA
 pip install -r requirements.txt
+# IMPORTANT: trimesh MUST be 4.12.2 (pinned in requirements.txt). Other versions
+# produce broken/incorrect results. If needed: pip install trimesh==4.12.2
 
 # optional: compile the RoPE CUDA kernels for faster runtime
 cd croco/models/curope/
