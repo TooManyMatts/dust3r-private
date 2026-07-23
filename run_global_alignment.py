@@ -21,8 +21,9 @@ Outputs (into --output_dir):
 Example:
 
   python run_global_alignment.py \
-      --pairwise_path results/a01_ipad_lts_s06/pairwise_output_vggt_1b.pth \
-      --output_dir temp
+      --pairwise_path vggt_assets/pairwise_output.pth \
+      --output_dir temp \
+      --device cpu
 """
 from dust3r.cloud_opt import global_aligner, GlobalAlignerMode
 from dust3r.demo import get_3D_model_from_scene
@@ -43,6 +44,8 @@ def get_args_parser():
     parser.add_argument('--output_dir', type=str, required=True,
                         help='where to write scene.glb, scene.ply and results.pth')
     parser.add_argument('--niter', type=int, default=300, help='global alignment iterations')
+    parser.add_argument('--device', type=str, default='cuda',
+                        help="pytorch device for global alignment, e.g. 'cuda' (default) or 'cpu'")
     return parser
 
 
@@ -102,7 +105,7 @@ if __name__ == '__main__':
     print(f'>> reading pairwise predictions from {args.pairwise_path}')
     print(f'>> writing outputs to {args.output_dir}')
 
-    device = 'cuda'
+    device = args.device
     schedule = 'cosine'
     lr = 0.01
     niter = args.niter
