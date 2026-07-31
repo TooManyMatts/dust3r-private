@@ -38,6 +38,23 @@ Options:
   must match the dict format specified in [OUTPUT_FORMAT.md](OUTPUT_FORMAT.md).
 - `--output_dir` (required): where results are written.
 - `--niter` (default `300`): global-alignment iterations.
+- `--downsample_factor` (default `2`, choices `1 2 3 4 8 16`): stride for downsampling
+  the pointmaps before global alignment. Only applied on large datasets (see below);
+  set to `1` to never downsample.
+- `--downsample_min_images` (default `40`): downsample only when the pairwise file
+  contains at least this many images. Smaller datasets run at full resolution.
+
+### Downsampling on large datasets
+
+Global alignment holds every pair's pointmaps and confidence maps on the GPU, so
+memory grows with `num_pairs × H × W` and large datasets (~40+ images with a complete
+pair graph) can OOM at full pointmap resolution. When the image count reaches
+`--downsample_min_images`, all per-pixel fields are stride-sliced by
+`--downsample_factor` before alignment, cutting GPU memory by roughly `factor²`
+(e.g. 4× at the default factor of 2). The aligned outputs (`pts3d`,
+`confidence_masks`) are then at the downsampled `H/f × W/f` resolution, and a marker
+file `downsample_factor_<f>` is written to `--output_dir` to record that this
+happened.
 
 ## What it does
 
