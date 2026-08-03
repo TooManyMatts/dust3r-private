@@ -51,10 +51,13 @@ memory grows with `num_pairs × H × W` and large datasets (~40+ images with a c
 pair graph) can OOM at full pointmap resolution. When the image count reaches
 `--downsample_min_images`, all per-pixel fields are stride-sliced by
 `--downsample_factor` before alignment, cutting GPU memory by roughly `factor²`
-(e.g. 4× at the default factor of 2). The aligned outputs (`pts3d`,
-`confidence_masks`) are then at the downsampled `H/f × W/f` resolution, and a marker
-file `downsample_factor_<f>` is written to `--output_dir` to record that this
-happened.
+(e.g. 4× at the default factor of 2). The starting resolution `H × W` is whatever
+the pairwise predictions were made at — the script never resizes on its own. With
+the standard DUSt3R 512 model that is 512 px on the long side (e.g. `384 × 512`),
+so the default factor of 2 takes the pointmaps to `192 × 256`. The aligned outputs
+(`pts3d`, `confidence_masks`) are then at the downsampled `H/f × W/f` resolution,
+and a marker file `downsample_factor_<f>` is written to `--output_dir` to record
+that this happened.
 
 ## What it does
 
